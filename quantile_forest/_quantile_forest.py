@@ -37,6 +37,7 @@ from sklearn.ensemble._forest import (
     _get_n_samples_bootstrap,
 )
 from sklearn.tree import DecisionTreeRegressor, ExtraTreeRegressor
+from sklearn.utils import get_tags
 from sklearn.utils._param_validation import Interval, RealNotInt
 from sklearn.utils.parallel import Parallel, delayed
 from sklearn.utils.validation import (
@@ -377,8 +378,10 @@ class BaseForestQuantileRegressor(ForestRegressor):
             The input samples as the trees expect them, with
             ``dtype=np.float32`` and sparse matrices as ``csr_matrix``.
         """
-        # Missing values are only valid where the trees support them.
-        allow_nan = self.estimators_[0]._support_missing_values(X)
+        # Missing values are only valid in dense inputs to trees that support
+        # them. This is the check of the private `_support_missing_values` of
+        # scikit-learn 1.9, which scikit-learn 1.10 removes.
+        allow_nan = not issparse(X) and get_tags(self.estimators_[0]).input_tags.allow_nan
         X = check_array(
             X,
             accept_sparse="csr",
