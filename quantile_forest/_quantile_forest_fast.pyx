@@ -368,6 +368,9 @@ cpdef vector[double] calc_weighted_quantile(
           cumulative weight equals that fraction exactly, the input and the
           next one with positive weight are averaged.
 
+        For both methods, the quantile at 1 is the largest input with
+        positive weight.
+
         For integer weights, these match NumPy's methods of the same names
         with each input repeated, as does scikit-learn's
         ``_weighted_percentile`` (``average=True`` for the averaged method).
@@ -504,6 +507,10 @@ cpdef vector[double] calc_weighted_quantile(
             idx_last -= 1
         for i in range(n_quantiles):
             k = <intp_t>sorted_quantile_indices[i]
+            # A small final weight can round away in the cumulative sum.
+            if quantiles[i] == 1:
+                out[k] = inputs[idx_last]
+                continue
             target = quantiles[i] * total_weight
             while j < idx_last and (weights[j] <= 0 or cum_weights[j] < target):
                 j += 1
