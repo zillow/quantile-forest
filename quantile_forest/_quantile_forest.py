@@ -1123,6 +1123,9 @@ class BaseForestQuantileRegressor(ForestRegressor):
             of trees fit with ``criterion="absolute_error"``). They depend
             only on the relative weights of the training samples, so a sample
             with weight 2 counts exactly like two samples with weight 1.
+            At ``q=1``, both methods return the largest target with positive
+            weight. This can differ from NumPy or scikit-learn if adding
+            the last positive weight leaves the floating-point sum unchanged.
 
             The other methods interpolate when the desired quantile lies
             between two data points ``i < j``, as NumPy's methods of the same

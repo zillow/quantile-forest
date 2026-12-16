@@ -3836,6 +3836,16 @@ def test_predict_default_interpolation(name, max_samples_leaf):
 
 
 @pytest.mark.parametrize("interpolation", INVERTED_CDF_INTERPOLATIONS)
+def test_calc_weighted_quantile_inverted_cdf_last_positive_weight(interpolation):
+    """The maximum must include a positive weight too small to change the total."""
+    inputs = [1.0, 10.0, 100.0, 1000.0]
+    weights = [1.0, 1.0, np.finfo(float).eps, 0.0]
+    quantiles = [1.0, 0.0, 0.25, 1.0]
+    actual = calc_weighted_quantile(inputs, weights, quantiles, interpolation.encode())
+    assert_array_equal(actual, [100.0, 1.0, 1.0, 100.0])
+
+
+@pytest.mark.parametrize("interpolation", INVERTED_CDF_INTERPOLATIONS)
 def test_calc_weighted_quantile_inverted_cdf_scale(interpolation):
     """Check that inverted CDF quantiles depend only on the relative weights."""
     rng = np.random.default_rng(0)
