@@ -332,6 +332,10 @@ cpdef vector[double] calc_weighted_quantile(
     An input with weight below 1 can still bend the interpolation between its
     neighbours, even when its weight is very small.
 
+    Equal inputs with positive weight form a run of ties. In the rules above,
+    both ends of a run take the heaviest weight ``w`` in the run, so the order
+    of the tied inputs does not change the quantiles.
+
     If the desired quantile lies between two input ranks ``i < j``, then the
     quantile is interpolated based on the specified `interpolation` method.
 
@@ -394,10 +398,10 @@ cpdef vector[double] calc_weighted_quantile(
     cdef bint inverted_cdf, average
     cdef intp_t i, j, k
     cdef intp_t idx_floor, idx_ceil, idx_last
-    cdef intp_t n_floor
+    cdef intp_t n_floor, run_start, run_end
     cdef int weight_exponent
     cdef double total_weight, weight_unit, min_weight
-    cdef double w_first, w_last, w_floor, w_ceil
+    cdef double w_first, w_last, w_floor, w_ceil, run_weight
     cdef double quantile, pos, pos_floor, frac, target
     cdef double v_floor, v_ceil, midpoint_delta
     cdef bint fractional = False
@@ -405,7 +409,7 @@ cpdef vector[double] calc_weighted_quantile(
     cdef bint frequency_tie = True
     cdef weighted_rank running_weight, pos_lo, pos_hi, span, rank_pos, delta, gap
     cdef vector[weighted_rank] last_positions
-    cdef vector[double] cum_weights, sorted_quantile_indices
+    cdef vector[double] cum_weights, sorted_quantile_indices, end_weights
     cdef vector[double] out, positive_inputs
 
     n_inputs = inputs.size()
@@ -469,17 +473,31 @@ cpdef vector[double] calc_weighted_quantile(
                 weight_unit = 1
             running_weight = weighted_rank(0, 0)
             last_positions = vector[weighted_rank](n_inputs)
-            for i in range(idx_floor, idx_last + 1):
-                w_floor = weights[i] / weight_unit
-                running_weight = rank_add(running_weight, weighted_rank(w_floor, 0))
+            end_weights = vector[double](n_inputs)
+            run_start = idx_floor
+            while run_start <= idx_last:
+                # Find the run of ties.
+                run_end = run_start
+                run_weight = 0
+                while run_end <= idx_last and (
+                    run_end == run_start
+                    or inputs[run_end] == inputs[run_start]
+                ):
+                    w_floor = weights[run_end] / weight_unit
+                    running_weight = rank_add(running_weight, weighted_rank(w_floor, 0))
+                    run_weight = max(run_weight, fmin(w_floor, 1))
+                    run_end += 1
                 # Shift the last position up by 1/2 so tiny initial ranks are
                 # near zero. Keep the residual so ranks after large weights
                 # can still differ by less than one floating-point step.
-                last_positions[i] = rank_add(
-                    running_weight, weighted_rank(-fmin(w_floor, 1) * 0.5, 0)
-                )
-            w_first = fmin(weights[idx_floor] / weight_unit, 1)
-            w_last = fmin(weights[idx_last] / weight_unit, 1)
+                for i in range(run_start, run_end):
+                    end_weights[i] = run_weight
+                    last_positions[i] = rank_add(
+                        running_weight, weighted_rank(-run_weight * 0.5, 0)
+                    )
+                run_start = run_end
+            w_first = end_weights[idx_floor]
+            w_last = end_weights[idx_last]
             # Extend the first and last ranks by (1 - C) times their weights,
             # capped at one per endpoint as in the original frequency ranks.
             pos_lo = rank_scale(weighted_rank(w_first, 0), C - 0.5)
@@ -584,8 +602,8 @@ cpdef vector[double] calc_weighted_quantile(
             out[k] = v_floor
             continue
         if fractional:
-            w_floor = fmin(weights[idx_floor] / weight_unit, 1)
-            w_ceil = fmin(weights[idx_ceil] / weight_unit, 1)
+            w_floor = end_weights[idx_floor]
+            w_ceil = end_weights[idx_ceil]
             gap = rank_scale(rank_sum(w_floor, w_ceil), 0.5)
             # Compare compensated distances before division. The rounded
             # fraction alone could turn a near-boundary rank into an exact one.

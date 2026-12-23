@@ -1,5 +1,6 @@
 """Testing for the quantile forest module (quantile_forest._quantile_forest)."""
 
+import itertools
 import math
 import pickle
 import random
@@ -3632,6 +3633,88 @@ def test_calc_weighted_quantile_fractional_weights(C, interpolation):
         for weight in [1.0, 0.3, 1e-9]:
             actual = calc_weighted_quantile(inputs, np.full(n, weight), quantiles, **kwargs)
             assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("C", [0, 0.5, 1])
+@pytest.mark.parametrize("interpolation", ["linear", "lower", "higher", "midpoint", "nearest"])
+def test_calc_weighted_quantile_tied_inputs(C, interpolation):
+    """Check that the order and negligible weights of tied inputs do not matter."""
+
+    def calc(inputs, weights, quantiles, method=interpolation):
+        return np.array(
+            calc_weighted_quantile(inputs, weights, quantiles, method.encode(), True, C)
+        )
+
+    # Random quantiles, so that no exact tie decides "nearest".
+    quantiles = np.random.default_rng(0).random(50)
+    mirrored = {"lower": "higher", "higher": "lower"}.get(interpolation, interpolation)
+    inputs = np.array([0.0, 1.0, 1.0, 1.0, 1.0, 2.0])
+    weights = np.array([1.0, 0.2, 2.0, 0.05, 0.0, 0.5])
+    expected = calc(inputs, weights, quantiles)
+    for tied in itertools.permutations(weights[1:5]):
+        w = np.r_[weights[0], tied, weights[5]]
+        assert_allclose(calc(inputs, w, quantiles), expected, atol=1e-12)
+        # Negated inputs give the negated quantiles.
+        actual = -calc(-inputs[::-1], w[::-1], 1 - quantiles, mirrored)
+        assert_allclose(actual, expected, atol=1e-12)
+
+    # A tied input of negligible weight, at either end of a run.
+    for index, value in [(0, 0.0), (1, 1.0), (5, 1.0), (6, 2.0)]:
+        actual = calc(np.insert(inputs, index, value), np.insert(weights, index, 1e-12), quantiles)
+        assert_allclose(actual, expected, atol=1e-10)
+
+
+def test_calc_weighted_quantile_tied_inputs_values():
+    """Check the quantiles of tied inputs against ranks computed by hand."""
+    quantiles = [0.1, 0.3, 0.5, 0.75, 0.9]
+
+    # The tie has weight 2.2 and its heaviest weight is capped at 1, so it covers
+    # the ranks [1.5, 2.7] of [0.5, 3.7].
+    expected = [0.32, 0.96, 1.0, 1.2, 1.68]
+    for weights in [[1.0, 0.2, 2.0, 1.0], [1.0, 2.0, 0.2, 1.0]]:
+        actual = calc_weighted_quantile([0.0, 1.0, 1.0, 2.0], weights, quantiles)
+        assert_allclose(actual, expected)
+
+    # Targets 1 and 1 + 1e-9 are not tied, so their order matters. The tie takes
+    # the lower end of the heavier-first order and the upper end of the
+    # heavier-last order.
+    inputs = [0.0, 1.0, 1.0 + 1e-9, 2.0]
+    heavier_first = calc_weighted_quantile(inputs, [1.0, 2.0, 0.2, 1.0], quantiles)
+    heavier_last = calc_weighted_quantile(inputs, [1.0, 0.2, 2.0, 1.0], quantiles)
+    assert_allclose(heavier_first[:2], expected[:2], atol=1e-8)
+    assert_allclose(heavier_last[3:], expected[3:], atol=1e-8)
+
+    # Growing one tied weight by 1e-9 barely moves the quantiles.
+    actual = calc_weighted_quantile([0.0, 1.0, 1.0, 2.0], [0.4, 0.4, 0.4 + 1e-9, 0.4], quantiles)
+    assert_allclose(actual, np.quantile([0.0, 1.0, 1.0, 2.0], quantiles), atol=1e-8)
+
+
+@pytest.mark.parametrize("interpolation", ["linear", "lower", "higher", "midpoint", "nearest"])
+def test_predict_tied_targets_row_order(interpolation):
+    """Check that the row order of tied targets does not change the quantiles."""
+    # One leaf with sample weights, where the two orders swap the tied rows.
+    X = np.zeros((4, 1))
+    y = np.array([0.0, 1.0, 1.0, 2.0])
+    sample_weight = np.array([5.0, 1.0, 10.0, 5.0])
+    preds = []
+    for rows in [[0, 1, 2, 3], [0, 2, 1, 3]]:
+        est = RandomForestQuantileRegressor(n_estimators=1, bootstrap=False, max_samples_leaf=None)
+        est.fit(X[rows], y[rows], sample_weight=sample_weight[rows])
+        quantiles = [0.1, 0.3, 0.75, 0.9]
+        preds.append(est.predict(X[:1], quantiles, interpolation=interpolation))
+    assert_allclose(*preds)
+
+    # Weighted leaves without sample weights, with the rows reversed.
+    X = np.arange(5.0)[:, None]
+    y = np.array([2.0, 2.0, 0.0, 2.0, 1.0])
+    preds = []
+    for rows in [slice(None), slice(None, None, -1)]:
+        est = ExtraTreesQuantileRegressor(
+            n_estimators=3, max_samples_leaf=None, min_samples_leaf=2, random_state=5
+        )
+        est.fit(X[rows], y[rows])
+        preds.append(est.predict(X, 0.5, weighted_leaves=True, interpolation=interpolation))
+    assert_allclose(*preds)
 
 
 @pytest.mark.parametrize("name", FOREST_REGRESSORS)
